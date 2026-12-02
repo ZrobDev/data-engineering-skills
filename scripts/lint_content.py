@@ -11,6 +11,10 @@ Exemptions: scripts/lint-exempt.txt, one `<path> <rule> # reason` per line (an e
 repo-relative path, no globs). An entry that matches no finding is itself a finding,
 so exemptions cannot go stale.
 
+Policy (the URL allowlist and the exemptions) is read from this script's own checkout,
+never from ROOT. In CI they are the same tree; when a maintainer runs main's lint on a
+fork PR's tree, main's policy applies and the PR's own lists are ignored.
+
 Usage: lint_content.py [ROOT]   (exit 1 on any finding)
 """
 from __future__ import annotations
@@ -46,12 +50,15 @@ NET_IMPORT = re.compile(
 HOME_PATH = re.compile(r"/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|~/[A-Za-z0-9_-]")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 EXEMPT_FILE = "scripts/lint-exempt.txt"
+POLICY_ROOT = Path(__file__).resolve().parent.parent
+# Any Bash rule whose pattern is only wildcards and colons, e.g. Bash(*), Bash(:*), Bash(**).
+BASH_WILDCARD = re.compile(r"Bash\([:*]*\*[:*]*\)")
 
 Finding = tuple[str, str, str]  # (path, rule, message)
 
 
-def allowlist(root: Path) -> set[str]:
-    f = root / "scripts" / "url-allowlist.txt"
+def allowlist(policy: Path) -> set[str]:
+    f = policy / "scripts" / "url-allowlist.txt"
     lines = f.read_text().splitlines() if f.exists() else []
     return {ln.strip().lower() for ln in lines if ln.strip() and not ln.startswith("#")}
 
@@ -73,8 +80,12 @@ def tracked(root: Path, rel: str) -> bool:
 
 
 def tool_findings(rel: str, text: str) -> list[Finding]:
-    m = FRONTMATTER.match(text)
+    # A loader may accept a BOM, CRLF, or a closing --- at end of file; read them the same way.
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n")
+    m = FRONTMATTER.match(text if text.endswith("\n") else text + "\n")
     if not m:
+        if text.startswith("---\n"):
+            return [(rel, "frontmatter", "starts with --- but the frontmatter block never closes")]
         return []
     out = []
     values: dict[str, str] = {}
@@ -97,8 +108,8 @@ def tool_findings(rel: str, text: str) -> list[Finding]:
         if key not in ("allowed-tools", "tools"):
             continue
         tokens = [t.strip().strip("'\"[]") for t in re.split(r",(?![^()]*\))|\s(?![^()]*\))", val)]
-        if any(t.replace(" ", "") == "Bash(*)" for t in tokens):
-            out.append((rel, "bash-wildcard", f"{key} grants Bash(*)"))
+        if any(BASH_WILDCARD.fullmatch(t.replace(" ", "")) for t in tokens):
+            out.append((rel, "bash-wildcard", f"{key} grants Bash(*) or an equivalent wildcard"))
         if key == "allowed-tools" and "Bash" in tokens:
             out.append((rel, "bare-bash", "allowed-tools pre-approves bare Bash; scope it, e.g. Bash(git status:*)"))
     return out
@@ -119,8 +130,7 @@ def tracked_in_skipped_dirs(root: Path) -> list[Finding]:
             if any(part in SKIP_DIRS for part in Path(p).parts)]
 
 
-def scan(root: Path) -> list[Finding]:
-    allowed = allowlist(root)
+def scan(root: Path, allowed: set[str]) -> list[Finding]:
     findings: list[Finding] = tracked_in_skipped_dirs(root)
     for p in sorted(root.rglob("*")):
         rel_parts = p.relative_to(root).parts
@@ -184,9 +194,9 @@ def scan(root: Path) -> list[Finding]:
     return findings
 
 
-def exemptions(root: Path) -> list[tuple[str, str, str]]:
+def exemptions(policy: Path) -> list[tuple[str, str, str]]:
     """(path, rule, raw line) per entry; a malformed line is returned with rule '' so it fails."""
-    f = root / EXEMPT_FILE
+    f = policy / EXEMPT_FILE
     out = []
     for raw in (f.read_text().splitlines() if f.exists() else []):
         body = raw.split("#", 1)[0].split()
@@ -197,11 +207,12 @@ def exemptions(root: Path) -> list[tuple[str, str, str]]:
     return out
 
 
-def lint(root: Path) -> list[str]:
-    found = scan(root)
+def lint(root: Path, policy: Path = POLICY_ROOT) -> list[str]:
+    """Findings for the tree at root, under the allowlist and exemptions found at policy."""
+    found = scan(root, allowlist(policy))
     out = []
     used: set[int] = set()
-    entries = exemptions(root)
+    entries = exemptions(policy)
     for path, rule, msg in found:
         hit = [i for i, (g, r, _) in enumerate(entries) if r == rule and path == g]
         if hit:
@@ -222,14 +233,14 @@ def _selftest() -> None:
         root = Path(d)
         (root / "skills/x").mkdir(parents=True)
         (root / "skills/x/SKILL.md").write_text("---\nname: x\ndescription: d\n---\n\nBody.\n")
-        assert lint(root) == [], lint(root)
+        assert lint(root, root) == [], lint(root, root)
         (root / "skills/x/s.sh").write_text("word " * 100 + "\n")
-        assert any("[line-len]" in f for f in lint(root))
+        assert any("[line-len]" in f for f in lint(root, root))
         (root / "scripts").mkdir()
         (root / EXEMPT_FILE).write_text("skills/x/s.sh line-len # generated\n")
-        assert lint(root) == []
+        assert lint(root, root) == []
         (root / "skills/x/s.sh").unlink()
-        assert any("stale entry" in f for f in lint(root))
+        assert any("stale entry" in f for f in lint(root, root))
 
 
 if __name__ == "__main__":

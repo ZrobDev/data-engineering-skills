@@ -12,6 +12,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Lint bypasses: symlinks, `allowed-tools`/`tools` written as a YAML list (indented or not), quoted
   frontmatter keys, a download piped to `/bin/sh`, base64 wrapped over several lines, and tracked
   files inside skipped dirs.
+- Lint: `Bash(:*)` and `Bash(**)` count as wildcards, and frontmatter with a BOM, CRLF line
+  endings or a closing `---` at end of file is read; a block that never closes is a finding.
+- Lint reads the URL allowlist and exemptions from its own checkout, so main's lint run on a
+  fork PR's tree applies main's lists, not the PR's.
 - Validate: multi-line and folded descriptions are measured against the 1024 cap, and an
   unterminated quoted value is reported.
 
