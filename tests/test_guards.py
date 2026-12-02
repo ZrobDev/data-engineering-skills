@@ -256,6 +256,27 @@ class LintGuards(unittest.TestCase):
         self.repo.write("skills/demo/notes.md", "---\nhooks: x\nno closing line\n")
         self.fires("[frontmatter]")
 
+    def test_comment_line_inside_yaml_list(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", "allowed-tools:\n# c\n- Bash\n---\n\n"))
+        self.fires("[bare-bash]")
+
+    def test_duplicate_frontmatter_key(self) -> None:
+        self.repo.write("skills/demo/SKILL.md",
+                        SKILL.replace("---\n\n", "allowed-tools: " + "Bash(*)" + "\nallowed-tools: Read\n---\n\n"))
+        self.fires("[duplicate-key]")
+        self.fires("[bash-wildcard]")
+
+    def test_empty_frontmatter_block_ok(self) -> None:
+        self.repo.write("skills/demo/notes.md", "---\n---\n\nBody.\n")
+        self.assertEqual(lint_content.lint(self.repo.root, self.repo.root), [])
+
+    def test_stale_check_only_on_own_tree(self) -> None:
+        policy = Repo()
+        self.addCleanup(policy.tmp.cleanup)
+        policy.write("scripts/lint-exempt.txt", "skills/demo/gone.sh line-len # covered file not in this tree\n")
+        self.assertEqual(lint_content.lint(self.repo.root, policy.root), [])
+        self.assertTrue(any("stale entry" in f for f in lint_content.lint(policy.root, policy.root)))
+
     def test_exempted_hit_passes(self) -> None:
         self.repo.write("skills/demo/s.sh", "echo " + "word " * 100 + "\n")
         self.repo.write("scripts/lint-exempt.txt", "skills/demo/s.sh line-len # generated prompt\n")
@@ -323,6 +344,11 @@ class ValidateGuards(unittest.TestCase):
 
     def test_folded_description_too_long_with_blank_line(self) -> None:
         body = ">\n  short\n\n" + ("  " + "word " * 20 + "\n") * 12
+        self.repo.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: " + body + "---\n\nBody.\n")
+        self.fires("> 1024")
+
+    def test_comment_line_inside_description(self) -> None:
+        body = "short\n# note\n" + ("  " + "word " * 20 + "\n") * 12
         self.repo.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: " + body + "---\n\nBody.\n")
         self.fires("> 1024")
 

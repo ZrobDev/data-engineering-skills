@@ -11,7 +11,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+FRONTMATTER = re.compile(r"\A---\n(?:(.*?)\n)?---\n", re.S)  # an empty block is valid
 NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -20,7 +20,7 @@ MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
 
 def frontmatter(path: Path) -> str | None:
     m = FRONTMATTER.match(path.read_text())
-    return m.group(1) if m else None
+    return (m.group(1) or "") if m else None
 
 
 def raw_fields(block: str) -> dict[str, str]:
@@ -29,7 +29,7 @@ def raw_fields(block: str) -> dict[str, str]:
     out: dict[str, str] = {}
     key = None
     for line in block.splitlines():
-        if not line.strip():  # a blank line does not end a YAML scalar
+        if not line.strip() or line.startswith("#"):  # blank and column-0 comment lines don't end a scalar
             # shortcut: it is not counted either, so a |- value reads up to 1 char short per
             # blank line against the 1024 cap.
             continue

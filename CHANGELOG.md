@@ -14,6 +14,9 @@ All notable changes to this project are documented here. Format: [Keep a Changel
   files inside skipped dirs.
 - Lint: `Bash(:*)` and `Bash(**)` count as wildcards, and frontmatter with a BOM, CRLF line
   endings or a closing `---` at end of file is read; a block that never closes is a finding.
+- Lint and validate: a column-0 `#` comment no longer ends the key above it, a duplicate
+  frontmatter key is a finding, and an empty frontmatter block is valid.
+- Lint reports a stale exemption only when it checks its own tree, not a fork's.
 - Lint reads the URL allowlist and exemptions from its own checkout, so main's lint run on a
   fork PR's tree applies main's lists, not the PR's.
 - Validate: multi-line and folded descriptions are measured against the 1024 cap, and an

@@ -48,7 +48,7 @@ NET_IMPORT = re.compile(
 )
 # A user's home directory names the machine and its owner; ~/.<tool>/ and <placeholders> pass.
 HOME_PATH = re.compile(r"/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|~/[A-Za-z0-9_-]")
-FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+FRONTMATTER = re.compile(r"\A---\n(?:(.*?)\n)?---\n", re.S)  # an empty block is valid
 EXEMPT_FILE = "scripts/lint-exempt.txt"
 POLICY_ROOT = Path(__file__).resolve().parent.parent
 # Any Bash rule whose pattern is only wildcards and colons, e.g. Bash(*), Bash(:*), Bash(**).
@@ -90,8 +90,8 @@ def tool_findings(rel: str, text: str) -> list[Finding]:
     out = []
     values: dict[str, str] = {}
     key = ""
-    for line in m.group(1).splitlines():
-        if not line.strip():  # a blank line does not end the key above
+    for line in (m.group(1) or "").splitlines():
+        if not line.strip() or line.startswith("#"):  # blank and comment lines don't end the key above
             continue
         # an indented line, or an indentless "- item" (valid YAML), belongs to the key above
         if (line[:1].isspace() or line.startswith("- ")) and key:
@@ -101,7 +101,11 @@ def tool_findings(rel: str, text: str) -> list[Finding]:
         # shortcut: quoted keys are unquoted; YAML escapes and flow mappings are not decoded.
         # The scanner's behavioral pass is the backstop for those.
         key = key.strip().strip("'\"")
-        values[key] = val
+        if key in values:  # loaders differ on which duplicate wins, so check both and flag it
+            out.append((rel, "duplicate-key", f"frontmatter key {key!r} appears more than once"))
+            values[key] += ", " + val
+        else:
+            values[key] = val
     for key, val in values.items():
         if key == "hooks":
             out.append((rel, "hooks-frontmatter", "frontmatter declares hooks"))
@@ -219,10 +223,11 @@ def lint(root: Path, policy: Path = POLICY_ROOT) -> list[str]:
             used.update(hit)
         else:
             out.append(f"{path}: [{rule}] {msg}")
+    own_tree = root.resolve() == policy.resolve()  # main's list on a fork's tree can't go stale there
     for i, (g, r, raw) in enumerate(entries):
         if not r:
             out.append(f"{EXEMPT_FILE}: malformed entry (need '<path> <rule> # reason'): {raw}")
-        elif i not in used:
+        elif i not in used and own_tree:
             out.append(f"{EXEMPT_FILE}: stale entry matches no finding: {raw}")
     return out
 
