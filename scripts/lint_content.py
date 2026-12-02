@@ -5,6 +5,12 @@ Rules exist because of real 2026 skill-poisoning techniques: pipe-to-shell
 "prerequisites", base64 payloads, precompiled .pyc, instructions hidden in Office
 files, and padding that pushes content past a scanner's window.
 
+Each finding carries a rule id: `<path>: [<rule>] <message>`.
+
+Exemptions: scripts/lint-exempt.txt, one `<path> <rule> # reason` per line (an exact
+repo-relative path, no globs). An entry that matches no finding is itself a finding,
+so exemptions cannot go stale.
+
 Usage: lint_content.py [ROOT]   (exit 1 on any finding)
 """
 from __future__ import annotations
@@ -25,8 +31,13 @@ BAD_EXT = {
     ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".rtf", ".pdf",
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svgz",
 }
-PIPE_TO_SHELL = re.compile(r"\b(?:curl|wget|iwr|irm)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|fi)?sh\b", re.I)
+PIPE_TO_SHELL = re.compile(
+    r"\b(?:curl|wget|iwr|irm)\b[^\n|]*\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|fi)?sh\b", re.I
+)
 BASE64_BLOB = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")
+# shortcut: a payload wrapped at 60+ chars per line for 4+ lines; shorter wraps slip through,
+# and the scanner's window is the backstop.
+BASE64_WRAPPED = re.compile(r"(?:^[ \t]*[A-Za-z0-9+/=]{60,}[ \t]*\r?\n){4,}", re.M)
 URL = re.compile(r"https?://[^\s<>()\[\]{}\"'`]+", re.I)
 NET_IMPORT = re.compile(
     r"^\s*(?:import|from)\s+(?:urllib|http|socket|requests|httpx|aiohttp|ftplib|smtplib|telnetlib)\b", re.M
@@ -34,6 +45,9 @@ NET_IMPORT = re.compile(
 # A user's home directory names the machine and its owner; ~/.<tool>/ and <placeholders> pass.
 HOME_PATH = re.compile(r"/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|~/[A-Za-z0-9_-]")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+EXEMPT_FILE = "scripts/lint-exempt.txt"
+
+Finding = tuple[str, str, str]  # (path, rule, message)
 
 
 def allowlist(root: Path) -> set[str]:
@@ -58,87 +72,168 @@ def tracked(root: Path, rel: str) -> bool:
     return r.returncode == 0
 
 
-def tool_findings(rel: str, text: str) -> list[str]:
+def tool_findings(rel: str, text: str) -> list[Finding]:
     m = FRONTMATTER.match(text)
     if not m:
         return []
     out = []
+    values: dict[str, str] = {}
+    key = ""
     for line in m.group(1).splitlines():
+        if not line.strip():  # a blank line does not end the key above
+            continue
+        # an indented line, or an indentless "- item" (valid YAML), belongs to the key above
+        if (line[:1].isspace() or line.startswith("- ")) and key:
+            values[key] += ", " + line.strip().removeprefix("- ")
+            continue
         key, _, val = line.partition(":")
-        key = key.strip()
+        # shortcut: quoted keys are unquoted; YAML escapes and flow mappings are not decoded.
+        # The scanner's behavioral pass is the backstop for those.
+        key = key.strip().strip("'\"")
+        values[key] = val
+    for key, val in values.items():
         if key == "hooks":
-            out.append(f"{rel}: frontmatter declares hooks")
+            out.append((rel, "hooks-frontmatter", "frontmatter declares hooks"))
         if key not in ("allowed-tools", "tools"):
             continue
         tokens = [t.strip().strip("'\"[]") for t in re.split(r",(?![^()]*\))|\s(?![^()]*\))", val)]
         if any(t.replace(" ", "") == "Bash(*)" for t in tokens):
-            out.append(f"{rel}: {key} grants Bash(*)")
+            out.append((rel, "bash-wildcard", f"{key} grants Bash(*)"))
         if key == "allowed-tools" and "Bash" in tokens:
-            out.append(f"{rel}: allowed-tools pre-approves bare Bash; scope it, e.g. Bash(git status:*)")
+            out.append((rel, "bare-bash", "allowed-tools pre-approves bare Bash; scope it, e.g. Bash(git status:*)"))
     return out
 
 
-def lint(root: Path) -> list[str]:
+def tracked_in_skipped_dirs(root: Path) -> list[Finding]:
+    """SKIP_DIRS is for local tool output. A tracked file inside one would skip every check."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
+    except OSError:  # no git: fail closed rather than skip the check
+        return [(".", "skipped-dir", "git could not run; cannot prove skipped dirs hold no tracked files")]
+    if r.returncode != 0:
+        if (root / ".git").exists():  # a real checkout git can't read: fail closed
+            return [(".", "skipped-dir", "git ls-files failed in a checkout; cannot prove skipped dirs are clean")]
+        return []  # not a git checkout (unit-test temp dirs): nothing is tracked
+    paths = [p for p in r.stdout.decode().split("\0") if p]
+    return [(p, "skipped-dir", "tracked file inside a dir the lint skips") for p in paths
+            if any(part in SKIP_DIRS for part in Path(p).parts)]
+
+
+def scan(root: Path) -> list[Finding]:
     allowed = allowlist(root)
-    findings: list[str] = []
+    findings: list[Finding] = tracked_in_skipped_dirs(root)
     for p in sorted(root.rglob("*")):
         rel_parts = p.relative_to(root).parts
         if any(part in SKIP_DIRS for part in rel_parts):
             continue
         rel = p.relative_to(root).as_posix()
+        if p.is_symlink():  # is_dir()/read_bytes() would follow it to unreviewed content
+            findings.append((rel, "symlink", "symlink (its target is outside review)"))
+            continue
         if p.is_dir():
             if p.name == "hooks":
-                findings.append(f"{rel}: hooks/ directory (plugin hooks run code on install machines)")
+                findings.append((rel, "hooks-dir", "hooks/ directory (plugin hooks run code on install machines)"))
             continue
         if p.name == "hooks.json":
-            findings.append(f"{rel}: hooks.json")
+            findings.append((rel, "hooks-json", "hooks.json"))
         # Repo-level agent config runs hooks or injects instructions into any session opened in a
         # clone. An untracked settings.local.json is the gitignored per-user file, so a local run
         # must not fire; a tracked one ships to every clone like any other config.
         local = p.name == "settings.local.json" and not tracked(root, rel)
         if p.name == ".mcp.json" or (".claude" in rel_parts and not local):
-            findings.append(f"{rel}: repo-level agent config (.claude/ or .mcp.json)")
+            findings.append((rel, "agent-config", "repo-level agent config (.claude/ or .mcp.json)"))
         if p.suffix.lower() in BAD_EXT:
-            findings.append(f"{rel}: binary/archive/office file type {p.suffix}")
+            findings.append((rel, "binary-ext", f"binary/archive/office file type {p.suffix}"))
             continue
         data = p.read_bytes()
         if len(data) > MAX_BYTES:
-            findings.append(f"{rel}: {len(data)} bytes > {MAX_BYTES}")
+            findings.append((rel, "max-bytes", f"{len(data)} bytes > {MAX_BYTES}"))
         if b"\0" in data:
-            findings.append(f"{rel}: NUL byte (binary content)")
+            findings.append((rel, "nul", "NUL byte (binary content)"))
             continue
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
-            findings.append(f"{rel}: not UTF-8 text")
+            findings.append((rel, "utf8", "not UTF-8 text"))
             continue
         lines = text.splitlines()
         if len(lines) > MAX_LINES:
-            findings.append(f"{rel}: {len(lines)} lines > {MAX_LINES}")
+            findings.append((rel, "max-lines", f"{len(lines)} lines > {MAX_LINES}"))
         for n, line in enumerate(lines, 1):
             if len(line) > MAX_LINE_LEN:
-                findings.append(f"{rel}:{n}: line {len(line)} chars > {MAX_LINE_LEN}")
+                findings.append((rel, "line-len", f"line {n}: {len(line)} chars > {MAX_LINE_LEN}"))
             if PIPE_TO_SHELL.search(line):
-                findings.append(f"{rel}:{n}: download piped to a shell")
+                findings.append((rel, "pipe-to-shell", f"line {n}: download piped to a shell"))
             if HOME_PATH.search(line):
-                findings.append(f"{rel}:{n}: home-directory path (machine identifier)")
+                findings.append((rel, "home-path", f"line {n}: home-directory path (machine identifier)"))
             if BASE64_BLOB.search(line):
-                findings.append(f"{rel}:{n}: base64-like blob")
+                findings.append((rel, "base64", f"line {n}: base64-like blob"))
             for url in URL.findall(line):
                 try:
                     host = urlsplit(url).hostname or ""  # parsed, so user@host and :port can't spoof it
                 except ValueError:
                     host = ""
                 if not host_ok(host, allowed):
-                    findings.append(f"{rel}:{n}: URL host not in scripts/url-allowlist.txt: {host}")
+                    findings.append((rel, "url-host", f"line {n}: URL host not in scripts/url-allowlist.txt: {host}"))
+        if BASE64_WRAPPED.search(text):
+            findings.append((rel, "base64", "base64-like block wrapped over several lines"))
         if p.suffix == ".md":
             findings += tool_findings(rel, text)
         if p.suffix == ".py" and rel.startswith("skills/") and NET_IMPORT.search(text):
-            findings.append(f"{rel}: network module import in a skill script")
+            findings.append((rel, "net-import", "network module import in a skill script"))
     return findings
 
 
+def exemptions(root: Path) -> list[tuple[str, str, str]]:
+    """(path, rule, raw line) per entry; a malformed line is returned with rule '' so it fails."""
+    f = root / EXEMPT_FILE
+    out = []
+    for raw in (f.read_text().splitlines() if f.exists() else []):
+        body = raw.split("#", 1)[0].split()
+        if not body:
+            continue
+        has_reason = "#" in raw and raw.split("#", 1)[1].strip()
+        out.append((body[0], body[1] if len(body) == 2 and has_reason else "", raw))
+    return out
+
+
+def lint(root: Path) -> list[str]:
+    found = scan(root)
+    out = []
+    used: set[int] = set()
+    entries = exemptions(root)
+    for path, rule, msg in found:
+        hit = [i for i, (g, r, _) in enumerate(entries) if r == rule and path == g]
+        if hit:
+            used.update(hit)
+        else:
+            out.append(f"{path}: [{rule}] {msg}")
+    for i, (g, r, raw) in enumerate(entries):
+        if not r:
+            out.append(f"{EXEMPT_FILE}: malformed entry (need '<path> <rule> # reason'): {raw}")
+        elif i not in used:
+            out.append(f"{EXEMPT_FILE}: stale entry matches no finding: {raw}")
+    return out
+
+
+def _selftest() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "skills/x").mkdir(parents=True)
+        (root / "skills/x/SKILL.md").write_text("---\nname: x\ndescription: d\n---\n\nBody.\n")
+        assert lint(root) == [], lint(root)
+        (root / "skills/x/s.sh").write_text("word " * 100 + "\n")
+        assert any("[line-len]" in f for f in lint(root))
+        (root / "scripts").mkdir()
+        (root / EXEMPT_FILE).write_text("skills/x/s.sh line-len # generated\n")
+        assert lint(root) == []
+        (root / "skills/x/s.sh").unlink()
+        assert any("stale entry" in f for f in lint(root))
+
+
 if __name__ == "__main__":
+    _selftest()
     root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent)
     found = lint(root)
     for f in found:

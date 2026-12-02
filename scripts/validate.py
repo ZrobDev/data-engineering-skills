@@ -23,29 +23,51 @@ def frontmatter(path: Path) -> str | None:
     return m.group(1) if m else None
 
 
+def raw_fields(block: str) -> dict[str, str]:
+    """Top-level key -> its raw value, with indented continuation lines folded in (YAML folds
+    them into plain, quoted and block scalars alike). Block indicators `|`/`>` are dropped."""
+    out: dict[str, str] = {}
+    key = None
+    for line in block.splitlines():
+        if not line.strip():  # a blank line does not end a YAML scalar
+            # shortcut: it is not counted either, so a |- value reads up to 1 char short per
+            # blank line against the 1024 cap.
+            continue
+        if line[:1].isspace():
+            if key:
+                out[key] = (out[key] + " " + line.strip()).strip()
+            continue
+        if ":" not in line:
+            key = None
+            continue
+        k, _, v = line.partition(":")
+        key = k.strip()
+        out[key] = v.strip()
+    return {k: re.sub(r"^[|>][-+0-9]*\s*", "", v) for k, v in out.items()}
+
+
 def fields(block: str) -> dict[str, str]:
-    out = {}
-    for line in block.splitlines():
-        if line[:1].isspace() or ":" not in line:
-            continue
-        k, _, v = line.partition(":")
-        out[k.strip()] = v.strip().strip("'\"")
-    return out
+    return {k: v[1:v.rindex(v[0])] if v[:1] in ("'", '"') and v[0] in v[1:] else v
+            for k, v in raw_fields(block).items()}
 
 
-def yaml_plain_scalar_errors(block: str, rel: str) -> list[str]:
-    """Stdlib stand-in for a YAML parser on the one mistake that bit us: a plain (unquoted)
-    value containing ': ' or ' #' is invalid YAML, and skills.sh silently drops that skill."""
+def scalar_errors(block: str, rel: str) -> list[str]:
+    """Hand checks for the YAML mistakes that make a loader drop a skill: a plain (unquoted)
+    value containing ': ' or ' #', and a quoted value whose closing quote is missing.
+    skills.sh drops such a skill silently."""
     out = []
-    for line in block.splitlines():
-        if line[:1].isspace() or ":" not in line:
+    starts = {k.strip(): v.strip()[:1] for k, _, v in
+              (ln.partition(":") for ln in block.splitlines() if ln[:1] not in (" ", "\t") and ":" in ln)}
+    for k, v in raw_fields(block).items():
+        first = starts.get(k, "")
+        if first in ("'", '"'):
+            if first not in v[1:]:  # the close may be followed by a "# comment"
+                out.append(f"{rel}: '{k}' opens a {first}-quoted value that never closes")
             continue
-        k, _, v = line.partition(":")
-        v = v.strip()
-        if v[:1] in ("'", '"', "|", ">", "[", "{", ""):
+        if first in ("|", ">", "[", "{", ""):
             continue
         if ": " in v or v.endswith(":") or " #" in v:
-            out.append(f"{rel}: '{k.strip()}' is a plain YAML scalar containing ': ' or ' #'; quote the value")
+            out.append(f"{rel}: '{k}' is a plain YAML scalar containing ': ' or ' #'; quote the value")
     return out
 
 
@@ -54,7 +76,7 @@ def check_doc(path: Path, expected: str, rel: str) -> list[str]:
     if block is None:
         return [f"{rel}: missing frontmatter"]
     fm = fields(block)
-    out = yaml_plain_scalar_errors(block, rel)
+    out = scalar_errors(block, rel)
     if fm.get("name") != expected:
         out.append(f"{rel}: name {fm.get('name')!r} != {expected!r}")
     if not NAME.match(expected):
@@ -118,7 +140,16 @@ def validate(root: Path) -> list[str]:
     return errs
 
 
+def _selftest() -> None:
+    assert fields("name: x\ndescription: >\n  folded\n  text\n")["description"] == "folded text"
+    assert fields('description: "a: b"')["description"] == "a: b"
+    assert scalar_errors("description: a: b", "f") and not scalar_errors('description: "a: b"', "f")
+    assert scalar_errors("description: 'open", "f")
+    assert fields("description: short\n  more")["description"] == "short more"
+
+
 if __name__ == "__main__":
+    _selftest()
     root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent)
     found = validate(root)
     for e in found:

@@ -1,0 +1,2 @@
+# <path> <rule> # reason (exact repo-relative path, no globs). A reviewed change, like the URL allowlist.
+# lint_content.py fails on an entry that matches no finding, so remove it with the code it covered.

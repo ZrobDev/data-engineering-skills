@@ -22,9 +22,9 @@ CI on a PR runs that PR's own copy of the workflows, scripts and tests, so a PR 
 gate and still pass it. The review does not take CI at its word:
 
 1. The maintainer approves every workflow run from a fork.
-2. The maintainer reads `gh pr diff <n>`. If the diff touches `.github/`, `scripts/`, `tests/`
-   or `scripts/url-allowlist.txt`, a green CI run is not evidence, and those files are read
-   line by line.
+2. The maintainer reads `gh pr diff <n>`. If the diff touches `.github/`, `scripts/`, `tests/`,
+   `scripts/url-allowlist.txt` or `scripts/lint-exempt.txt`, a green CI run is not evidence,
+   and those files are read line by line. Main's gates read both lists from the PR tree.
 3. The PR's files are checked as data with main's gates, from a clone on `main`:
 
    ```

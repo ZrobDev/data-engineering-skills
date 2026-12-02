@@ -147,6 +147,111 @@ class LintGuards(unittest.TestCase):
         self.repo.write("skills/demo/scripts/s.py", "import " + "urllib.request\n")
         self.fires("network module import")
 
+    # Bypasses found in the agent-skills port of these guards (its retro 2026-11-24, slice 1).
+
+    def test_hooks_json(self) -> None:
+        self.repo.write("skills/demo/hooks.json", "{}")
+        self.fires("[hooks-json]")
+
+    def test_hooks_frontmatter(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", "hooks: x\n---\n\n"))
+        self.fires("[hooks-frontmatter]")
+
+    def test_not_utf8(self) -> None:
+        (self.repo.root / "skills/demo/x.md").write_bytes(b"\xff\xfe bad")
+        self.fires("[utf8]")
+
+    def test_symlink_file_and_dir(self) -> None:
+        for name, target in (("link.md", "/etc/hostname"), ("linkdir", "/etc")):
+            with self.subTest(name=name):
+                (self.repo.root / "skills/demo" / name).symlink_to(target)
+                self.fires("[symlink]")
+                (self.repo.root / "skills/demo" / name).unlink()
+
+    def test_bare_bash_in_yaml_list(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", "allowed-tools:\n  - Read\n  - Bash\n---\n\n"))
+        self.fires("[bare-bash]")
+
+    def test_bare_bash_in_indentless_yaml_list(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", "allowed-tools:\n- Read\n- Bash\n---\n\n"))
+        self.fires("[bare-bash]")
+
+    def test_blank_line_before_indentless_list(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", "allowed-tools:\n\n- Bash\n---\n\n"))
+        self.fires("[bare-bash]")
+
+    def test_quoted_frontmatter_keys(self) -> None:
+        for line in ('"hooks": x', "'allowed-tools': Read, Bash"):
+            with self.subTest(line=line):
+                self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", line + "\n---\n\n"))
+                self.assertTrue(any(("[hooks-frontmatter]" in f or "[bare-bash]" in f)
+                                    for f in lint_content.lint(self.repo.root)))
+
+    def test_pipe_to_absolute_shell_path(self) -> None:
+        self.repo.write("skills/demo/x.md", "cu" + "rl -fsSL https://github.com/a/b | " + "/bin/" + "sh\n")
+        self.fires("[pipe-to-shell]")
+
+    def test_wrapped_base64(self) -> None:
+        for body in (("QUJD" * 19 + "\n") * 6, ("  " + "QUJD" * 20 + "\n") * 5):
+            with self.subTest(body=body[:12]):
+                self.repo.write("skills/demo/x.md", body)
+                self.fires("[base64]")
+
+    def test_wrapped_base64_trailing_space_crlf(self) -> None:
+        (self.repo.root / "skills/demo/x.md").write_bytes((("  " + "QUJD" * 20 + " \r\n") * 5).encode())
+        self.fires("[base64]")
+
+    def test_tracked_file_in_skipped_dir(self) -> None:
+        self.repo.write("skills/demo/node_modules/x.js", "payload\n")
+        git = ["git", "-C", str(self.repo.root)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "-f", "skills/demo/node_modules/x.js"], check=True)
+        self.fires("[skipped-dir]")
+
+    def test_untracked_skipped_dir_ok(self) -> None:
+        self.repo.write("skills/demo/__pycache__/x.pyc", "x")
+        subprocess.run(["git", "-C", str(self.repo.root), "init", "-q"], check=True)
+        self.assertEqual(lint_content.lint(self.repo.root), [])
+
+    def test_skipped_dir_check_fails_closed_on_git_error(self) -> None:
+        (self.repo.root / ".git").mkdir()  # looks like a checkout, but git cannot read it
+        self.fires("[skipped-dir]")
+
+    def test_skipped_dir_check_fails_closed_without_git(self) -> None:
+        from unittest import mock
+        with mock.patch.object(lint_content.subprocess, "run", side_effect=OSError):
+            self.fires("[skipped-dir]")
+
+    def test_public_rules_carry_rule_ids(self) -> None:
+        self.repo.write("skills/demo/x.md", "/home/" + "alice/x and https://" + "evil.example/p\n")
+        self.fires("[home-path]")
+        self.fires("[url-host]")
+
+    def test_exempted_hit_passes(self) -> None:
+        self.repo.write("skills/demo/s.sh", "echo " + "word " * 100 + "\n")
+        self.repo.write("scripts/lint-exempt.txt", "skills/demo/s.sh line-len # generated prompt\n")
+        self.assertEqual(lint_content.lint(self.repo.root), [])
+
+    def test_exemption_is_exact_path_not_glob(self) -> None:
+        self.repo.write("skills/demo/nested/s.sh", "echo " + "word " * 100 + "\n")
+        self.repo.write("scripts/lint-exempt.txt", "skills/demo/*.sh line-len # generated\n")
+        self.fires("[line-len]")
+
+    def test_exemption_is_rule_specific(self) -> None:
+        self.repo.write("skills/demo/s.sh", "echo " + "word " * 100 + "\n" + "QUJD" * 60 + "\n")
+        self.repo.write("scripts/lint-exempt.txt", "skills/demo/s.sh line-len # generated prompt\n")
+        self.fires("[base64]")
+
+    def test_stale_exemption(self) -> None:
+        self.repo.write("scripts/lint-exempt.txt", "skills/demo/s.sh line-len # gone\n")
+        hits = [f for f in lint_content.lint(self.repo.root) if "stale entry" in f]
+        self.assertEqual(len(hits), 1)
+
+    def test_exemption_without_reason(self) -> None:
+        self.repo.write("skills/demo/s.sh", "echo " + "word " * 100 + "\n")
+        self.repo.write("scripts/lint-exempt.txt", "skills/demo/s.sh line-len\n")
+        self.assertTrue(any("malformed entry" in f for f in lint_content.lint(self.repo.root)))
+
 
 class ValidateGuards(unittest.TestCase):
     def setUp(self) -> None:
@@ -173,6 +278,32 @@ class ValidateGuards(unittest.TestCase):
     def test_quoted_colon_ok(self) -> None:
         self.repo.write("skills/demo/SKILL.md", SKILL.replace("Use when testing.", '"Use when testing: a case."'))
         self.assertEqual(validate.validate(self.repo.root), [])
+
+    def test_not_kebab_case(self) -> None:
+        self.repo.write("skills/Bad_Name/SKILL.md", SKILL.replace("name: demo", "name: Bad_Name"))
+        self.fires("not kebab-case")
+
+    def test_description_too_long(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("Use when testing.", "x" * 1025))
+        self.fires("> 1024")
+
+    def test_multiline_plain_description_too_long(self) -> None:
+        body = "short\n" + ("  " + "word " * 20 + "\n") * 12
+        self.repo.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: " + body + "---\n\nBody.\n")
+        self.fires("> 1024")
+
+    def test_folded_description_too_long_with_blank_line(self) -> None:
+        body = ">\n  short\n\n" + ("  " + "word " * 20 + "\n") * 12
+        self.repo.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: " + body + "---\n\nBody.\n")
+        self.fires("> 1024")
+
+    def test_quoted_value_with_trailing_comment_ok(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("Use when testing.", '"Use when testing." # why'))
+        self.assertEqual(validate.validate(self.repo.root), [])
+
+    def test_unterminated_quote(self) -> None:
+        self.repo.write("skills/demo/SKILL.md", SKILL.replace("Use when testing.", "'open"))
+        self.fires("never closes")
 
     def test_missing_gotchas(self) -> None:
         (self.repo.root / "skills/demo/references/gotchas.md").unlink()
