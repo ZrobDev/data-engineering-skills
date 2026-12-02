@@ -18,7 +18,7 @@ In scope:
   file is at most 64 KB and 2,000 lines, and every line is at most 400 characters. These caps
   block padding attacks and hidden payloads.
 - **No remote execution paths.** No pipe-to-shell commands, no base64 blobs, and no network
-  imports in skill scripts. Links are restricted to `scripts/url-allowlist.txt`.
+  imports in skill scripts, and no symlinks. Links are restricted to `scripts/url-allowlist.txt`.
 - **No hooks.** No repo-level `.claude/` config or `.mcp.json` either. No skill pre-approves bare `Bash` or `Bash(*)`. Agents state their model
   and tools explicitly.
 - **Pinned tools.** GitHub Actions are pinned by SHA, scanner binaries by checksum, and vendor

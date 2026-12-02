@@ -45,6 +45,8 @@ Add evals (`evals/`, run with `claude plugin eval`) only for a skill that has mi
   infrastructure.
 - Scripts use only the stdlib, make no network imports, and end with an assert self-check.
 - Do not add plugin hooks. Never use `Bash(*)` or a bare `Bash` in `allowed-tools`.
+- No symlinks. An exemption is a line in `scripts/lint-exempt.txt` (`<path> <rule> # reason`,
+  exact path) and a reviewed change; an entry that matches no finding fails CI.
 
 ## Vendor pins
 
