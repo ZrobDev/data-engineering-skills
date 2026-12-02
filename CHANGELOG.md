@@ -4,11 +4,22 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Changed
+- The lint and the skill-tree checks now come from the skill guard, vendored from
+  ZrobDev/devops-pipeline as `scripts/skill_guard.py` and pinned by sha256 in `validate.py`.
+  `scripts/guard-profile.toml` lists the guard rules switched off here (none). The guard's
+  break-the-guard tests moved with it; `tests/test_guards.py` keeps this repo's profile, pin
+  and local checks.
+
 ### Added
 - Lint: flag home-directory paths (`/home/<user>/`, `/Users/<user>/`, `~/<dir>`); `~/.<tool>/` passes.
 - Lint: rule ids on every finding, and `scripts/lint-exempt.txt` exemptions that fail when stale.
 
 ### Fixed
+- Lint: an exemption waives one finding, not every finding of its rule in that file.
+- Lint: lines of `=` separators are not wrapped base64; a non-UTF-8 file name is a finding,
+  not a crash; a skipped dir in a tree with no `.git` is a finding, not skipped unseen.
+- Validate: a `name` or `description` whose value starts on the next line is checked.
 - Lint bypasses: symlinks, `allowed-tools`/`tools` written as a YAML list (indented or not), quoted
   frontmatter keys, a download piped to `/bin/sh`, base64 wrapped over several lines, and tracked
   files inside skipped dirs.

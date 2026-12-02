@@ -8,6 +8,9 @@ session. Anything you change must still pass `python3 scripts/lint_content.py`,
 
 - `skills/<name>/SKILL.md` and `skills/<name>/references/` (which always includes `gotchas.md`).
   `skills/de-vendors/scripts/pull_vendor.py` is the only script.
+- `scripts/`: the guards. `skill_guard.py` is vendored from ZrobDev/devops-pipeline (see Guard
+  bumps); `lint_content.py` and `validate.py` are this repo's entrypoints to it, and
+  `guard-profile.toml` lists the guard rules switched off here (none).
 - `agents/*.md` holds subagents. Each one pins `model` and lists its `tools`.
 - `.claude-plugin/marketplace.json` defines one plugin with `source: "./"`. This one tree
   serves both the Claude Code plugin channel and skills.sh.
@@ -46,7 +49,8 @@ Add evals (`evals/`, run with `claude plugin eval`) only for a skill that has mi
 - Scripts use only the stdlib, make no network imports, and end with an assert self-check.
 - Do not add plugin hooks. Never use `Bash(*)` or a bare `Bash` in `allowed-tools`.
 - No symlinks. An exemption is a line in `scripts/lint-exempt.txt` (`<path> <rule> # reason`,
-  exact path) and a reviewed change; an entry that matches no finding fails CI.
+  exact path) and a reviewed change. Each entry waives one finding, and an entry that matches
+  no finding fails CI.
 
 ## Vendor pins
 
@@ -54,6 +58,17 @@ To bump a vendor `sha` in `skills/de-vendors/vendors.toml`:
 1. `gh api repos/<repo>/compare/<old>...<new>` and read the diff for the roots you pull.
 2. Update `sha` and `THIRD_PARTY_NOTICES.md` in the same commit.
 3. Never point at a branch.
+
+## Guard bumps
+
+`scripts/skill_guard.py` is a byte-for-byte copy from ZrobDev/devops-pipeline, and
+`validate.py` fails if its sha256 differs from `GUARD_SHA256`. Never edit the copy: fix the
+guard in devops-pipeline first. To take a new version `<new>` (a commit on its `main`):
+1. `gh api repos/ZrobDev/devops-pipeline/compare/<GUARD_COMMIT>...<new>` and read the diff of
+   `scripts/skill_guard.py`.
+2. `gh api -H 'Accept: application/vnd.github.raw' 'repos/ZrobDev/devops-pipeline/contents/scripts/skill_guard.py?ref=<new>' > scripts/skill_guard.py`
+3. Set `GUARD_COMMIT` to `<new>` and `GUARD_SHA256` to `sha256sum scripts/skill_guard.py` in
+   `validate.py`, run the three gates, and commit both files together.
 
 ## Release
 

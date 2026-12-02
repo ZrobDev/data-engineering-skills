@@ -1,0 +1,3 @@
+# Guard profile for scripts/skill_guard.py: the rules this repo switches off.
+# A public repo switches nothing off. Switching a rule off is a reviewed change.
+off = []
