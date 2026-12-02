@@ -17,6 +17,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Lint and validate: a column-0 `#` comment no longer ends the key above it, a duplicate
   frontmatter key is a finding, and an empty frontmatter block is valid.
 - Lint reports a stale exemption only when it checks its own tree, not a fork's.
+- Lint finds Bash grants by search, so a `)` in a comment after `allowed-tools: Bash` (indented
+  line or inline) no longer hides it, and comment-only lines are skipped at any indent.
 - Lint reads the URL allowlist and exemptions from its own checkout, so main's lint run on a
   fork PR's tree applies main's lists, not the PR's.
 - Validate: multi-line and folded descriptions are measured against the 1024 cap, and an

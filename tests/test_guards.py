@@ -260,6 +260,22 @@ class LintGuards(unittest.TestCase):
         self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", "allowed-tools:\n# c\n- Bash\n---\n\n"))
         self.fires("[bare-bash]")
 
+    def test_paren_in_comment_cannot_hide_bash(self) -> None:
+        # Codex review of PR #10: a stray ")" stopped the old splitter from separating the grant.
+        for label, block, rule in (("indented", 'allowed-tools: "Bash"\n  # )', "[bare-bash]"),
+                                   ("indented wildcard", 'allowed-tools: "' + "Bash(*)" + '"\n  # )', "[bash-wildcard]"),
+                                   ("inline", "allowed-tools: Bash # )", "[bare-bash]"),
+                                   ("list", "allowed-tools:\n  - Bash\n  # )", "[bare-bash]"),
+                                   ("tools key", "tools: Read, " + "Bash(*)" + " # )", "[bash-wildcard]")):
+            with self.subTest(label=label):
+                self.repo.write("skills/demo/SKILL.md", SKILL.replace("---\n\n", block + "\n---\n\n"))
+                self.fires(rule)
+
+    def test_bash_lookalikes_ok(self) -> None:
+        self.repo.write("skills/demo/SKILL.md",
+                        SKILL.replace("---\n\n", "allowed-tools: Read, BashOutput, mcp__x__Bash, Bash(git status:*)\n---\n\n"))
+        self.assertEqual(lint_content.lint(self.repo.root, self.repo.root), [])
+
     def test_duplicate_frontmatter_key(self) -> None:
         self.repo.write("skills/demo/SKILL.md",
                         SKILL.replace("---\n\n", "allowed-tools: " + "Bash(*)" + "\nallowed-tools: Read\n---\n\n"))

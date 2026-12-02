@@ -51,8 +51,11 @@ HOME_PATH = re.compile(r"/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|~/[A-Za-
 FRONTMATTER = re.compile(r"\A---\n(?:(.*?)\n)?---\n", re.S)  # an empty block is valid
 EXEMPT_FILE = "scripts/lint-exempt.txt"
 POLICY_ROOT = Path(__file__).resolve().parent.parent
-# Any Bash rule whose pattern is only wildcards and colons, e.g. Bash(*), Bash(:*), Bash(**).
-BASH_WILDCARD = re.compile(r"Bash\([:*]*\*[:*]*\)")
+# Every Bash grant, found by search rather than by splitting the value, so stray brackets or
+# comments around it cannot merge it into a larger token. group(1) is its "(...)" rule, if any.
+BASH_GRANT = re.compile(r"(?<![\w.-])Bash\b(\s*\([^()]*\))?")
+# A rule whose pattern is only wildcards and colons, e.g. (*), (:*), (**).
+BASH_WILDCARD = re.compile(r"\([:*]*\*[:*]*\)")
 
 Finding = tuple[str, str, str]  # (path, rule, message)
 
@@ -91,7 +94,7 @@ def tool_findings(rel: str, text: str) -> list[Finding]:
     values: dict[str, str] = {}
     key = ""
     for line in (m.group(1) or "").splitlines():
-        if not line.strip() or line.startswith("#"):  # blank and comment lines don't end the key above
+        if not line.strip() or line.lstrip().startswith("#"):  # blank and comment lines are skipped
             continue
         # an indented line, or an indentless "- item" (valid YAML), belongs to the key above
         if (line[:1].isspace() or line.startswith("- ")) and key:
@@ -111,10 +114,11 @@ def tool_findings(rel: str, text: str) -> list[Finding]:
             out.append((rel, "hooks-frontmatter", "frontmatter declares hooks"))
         if key not in ("allowed-tools", "tools"):
             continue
-        tokens = [t.strip().strip("'\"[]") for t in re.split(r",(?![^()]*\))|\s(?![^()]*\))", val)]
-        if any(BASH_WILDCARD.fullmatch(t.replace(" ", "")) for t in tokens):
+        # shortcut: an unclosed or nested "(" reads as bare Bash, which fails closed.
+        rules = [g.group(1) for g in BASH_GRANT.finditer(val)]
+        if any(r and BASH_WILDCARD.fullmatch(re.sub(r"\s", "", r)) for r in rules):
             out.append((rel, "bash-wildcard", f"{key} grants Bash(*) or an equivalent wildcard"))
-        if key == "allowed-tools" and "Bash" in tokens:
+        if key == "allowed-tools" and any(r is None for r in rules):
             out.append((rel, "bare-bash", "allowed-tools pre-approves bare Bash; scope it, e.g. Bash(git status:*)"))
     return out
 
