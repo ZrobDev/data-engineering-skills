@@ -23,9 +23,10 @@ gate and still pass it. The review does not take CI at its word:
 
 1. The maintainer approves every workflow run from a fork.
 2. The maintainer reads `gh pr diff <n>`. If the diff touches `.github/`, `scripts/`, `tests/`,
-   `scripts/url-allowlist.txt` or `scripts/lint-exempt.txt`, a green CI run is not evidence,
-   and those files are read line by line. Main's gates apply main's own allowlist and
-   exemptions, never the PR's.
+   `scripts/url-allowlist.txt`, `scripts/lint-exempt.txt` or `scripts/guard-profile.toml`, a
+   green CI run is not evidence, and those files are read line by line. Main's gates apply
+   main's own guard profile, allowlist and exemptions, never the PR's, and `validate.py`
+   fails if the PR's `scripts/skill_guard.py` differs from main's pin.
 3. The PR's files are checked as data with main's gates, from a clone on `main`:
 
    ```
