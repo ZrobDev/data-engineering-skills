@@ -17,8 +17,8 @@ from skill_guard import check_doc, fields, frontmatter_block
 
 # scripts/skill_guard.py is vendored byte for byte from ZrobDev/devops-pipeline at this commit.
 # Bump both together, following "Guard bumps" in AGENTS.md; never edit the file here.
-GUARD_COMMIT = "71c15371377a0124823e785a3e7e4b2b3fc4a073"
-GUARD_SHA256 = "77a70f3eb6df89ea7e222b69d5c2357863dfe04b80c03f205a3aa881f4777bd0"
+GUARD_COMMIT = "a9b6184829871c272287e079f2f74d952234ab3c"
+GUARD_SHA256 = "d2d0498db4d8f0ec17ec369be9cae78397aaf8c80fc87f62eadc84b1d3b733ce"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 MODELS = {"haiku", "sonnet", "opus", "fable", "inherit"}
