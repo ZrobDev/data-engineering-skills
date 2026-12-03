@@ -16,6 +16,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Lint: rule ids on every finding, and `scripts/lint-exempt.txt` exemptions that fail when stale.
 
 ### Fixed
+- Lint: a `.claude/settings.local.json` outside a git checkout is a finding; only git can
+  show it is the untracked per-user file (guard bumped to devops-pipeline a9b6184).
 - Lint: an exemption waives one finding, not every finding of its rule in that file.
 - Lint: lines of `=` separators are not wrapped base64; a non-UTF-8 file name is a finding,
   not a crash; a skipped dir in a tree with no `.git` is a finding, not skipped unseen.
